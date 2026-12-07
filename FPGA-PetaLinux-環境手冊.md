@@ -73,9 +73,11 @@
 - 要用 Vivado 前先 `vivado_list_sessions`;有現成 session 時直接用它的 `session_id` 呼叫 `vivado_execute`(不必 `vivado_connect`)。開它的 session 結束後 Vivado 仍存活、可續用。
 - 同一 Vivado 同時收到多個指令會排隊,依序執行。
 - 注意:
-  - 一個 Vivado 只開一個專案:別人在用的 Vivado 上不可 `open_project`/`close_project`。唯讀查詢(`help`、IP 參數)可共用;改專案、跑 run 用自己開的 Vivado。
+  - 一個 Vivado 只開一個專案:`vivado_list_sessions` 看不出開啟者與已開專案,以本 session `vivado_start` 取得的 session_id 判斷哪些是自己開的。只有不依賴已開專案的唯讀查詢(`help`、IP catalog 屬性如 `get_ipdefs`)可沿用別人的 Vivado;改專案、跑 run、查本專案 IP 只在自己開的 Vivado 上做,不在其他 Vivado 上 `open_project`/`close_project`。
+  - 沿用前先 `vivado_status`:有指令執行中或排隊時改自己開,不排在長指令後面等。沿用的 Vivado 中途消失就自己開,不對同一 session_id 重試。
   - 同一 session 2 分鐘內重送相同指令會回 `SKIPPED (duplicate)` 與上次結果。改設計後 2 分鐘內重跑同一條 `report_*` 可能拿到舊結果,回傳若標 `SKIPPED (duplicate)` 就不可採用。(`version` 實測;`report_*` 是否同樣適用、如何繞過皆未實測)
-  - Vivado 不隨 session 結束:用完自己開的就 `vivado_stop`。
+  - Vivado 不隨 session 結束:自己開的在回報任務完成前,經 `vivado_status` 確認無執行中與排隊指令後 `vivado_stop`。
+  - 清單出現無人認領、長時間閒置的 Vivado(開啟方 session 中斷未關)時,回報使用者決定是否 `vivado_stop`/`vivado_cleanup`,不自行關閉。
   - 前一條指令出錯時佇列可能被清空(工具說明,未實測)。
   - 未測:daemon 重啟後清單是否保留;使用者手動開的 GUI 需先在 Tcl Console 執行 `webserver -start -port 8088 -key none`,再 `vivado_connect webserver_url=http://localhost:8088`(未實測)。
 - 預設 Tcl 模式;Windows 版沒有截圖(`vivado_display` 僅 Linux)、沒有 `vivado_ssh`/`vivado_lsf`。
@@ -85,7 +87,7 @@
 | 問題類型 | 順序 |
 |---|---|
 | Tcl 指令語法、參數 | vivado-mcp `help <指令>` → 官網該版 UG835 |
-| IP 參數、範圍、預設值、版本號 | vivado-mcp(`report_property [get_ips ...]`)或本機 `<Vivado>\data\ip\xilinx\<ip>_v<x>_<y>`、專案 `.xci` |
+| IP 參數、範圍、預設值、版本號 | 本專案 IP:專案 `.xci`,或在自己開、已開本專案的 Vivado 上 `report_property [get_ips ...]`;IP 一般屬性:`get_ipdefs`(可沿用共用 Vivado);版本號:本機 `<Vivado>\data\ip\xilinx\<ip>_v<x>_<y>` |
 | IP 行為、限制、設計指引 | 先確認 IP 版本 → amd-doc-search 查 PG → 版本號不同時看 PG 修訂紀錄並標明可能差異 |
 | 晶片、硬體(TRM、暫存器、DS、板卡 UG) | amd-doc-search(不加 version)→ 官網 |
 | 流程、方法論(UG949、UG903、UG900、Vitis、PetaLinux UG) | 官網該版 `docs.amd.com/r/<版本>-English/...` → amd-doc-search 最新版當參考並標明 |
