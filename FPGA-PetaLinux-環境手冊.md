@@ -2,7 +2,7 @@
 
 適用電腦:Windows 11(使用者 `audi1`)。本手冊只記錄開發環境分工與工具安裝狀態,不含特定專案或板子的設定。
 
-最後更新:2026-11-26
+最後更新:2026-12-07
 
 ---
 
@@ -53,3 +53,52 @@
 | WSL | 未安裝(2026-09-11 首次確認,2026-11-03 再確認) | `wsl --status`(未安裝時提示執行 `wsl.exe --install`) | 安裝前先問使用者 |
 | cocotb / UVM(硬體驗證框架) | 未安裝 | 未記錄 | 安裝前先問使用者 |
 | Tera Term(序列終端機,板測主控台截圖用) | 已安裝 5.7.1(2026-11-20,使用者同意;winget `TeraTermProject.teraterm`),路徑 `%LOCALAPPDATA%\Programs\teraterm5\`(`ttermpro.exe`、巨集 `ttpmacro.exe`) | `Test-Path "$env:LOCALAPPDATA\Programs\teraterm5\ttermpro.exe"` | `winget install --id TeraTermProject.teraterm -e` |
+| vivado-mcp(Claude 操作 Vivado 的 MCP server) | 已安裝(2026-11-18),user scope,`C:\tools\vivado-mcp\vivado-mcp-server.exe --stdio-bridge`,`VIVADO_PATH=C:\tools\vivado-mcp\vivado_wrap.bat` | `claude mcp get vivado-mcp`(應顯示 Connected) | 見第 3 節 |
+| amd-doc-search(AMD 線上文件搜尋 MCP) | 已安裝(2026-11-18),user scope,HTTP `https://ross.amd.com/mcp/doc-search`,不需登入 | `claude mcp get amd-doc-search` | `claude mcp add --transport http amd-doc-search https://ross.amd.com/mcp/doc-search --scope user` |
+| Vivado skills | 已安裝於 `C:\Users\audi1\.claude\skills\`:vivado-rtl-lint、vivado-rtl-elaboration-analysis、vivado-simulate-rtl、vivado-revision-control(2022.2 可用;simulate 的 UVM/coverage 在 2022.2 未測) | `ls ~/.claude/skills` | — |
+
+## 3. vivado-mcp 與查文件(2026-12-07 實測)
+
+### 3.1 vivado_wrap.bat(不可刪)
+
+- Claude 啟動的子程序都帶 `NoDefaultCurrentDirectoryInExePath=1`,Vivado 因此叫不動自己產生的 `compile.bat`/`runme.bat`,`launch_simulation` 報 `[Common 17-180] Spawn failed: Broken pipe`(2026-11-18 證實;`launch_runs` 同機制,推測同樣受影響)。
+- `vivado_wrap.bat` 先清掉此變數再 `call "C:\Xilinx\Vivado\2022.2\bin\vivado.bat" %*`。換 Vivado 版本時改這行路徑。
+- 目前只包 2022.2。2025.2 專案若要經 MCP 操作,需另建 wrapper 指向 `C:\AMDDesignTools\2025.2\Vivado\bin\vivado.bat`(未建立)。
+- 從 Claude 的 shell 直接跑 Vivado(不經 MCP)時,先 `Remove-Item Env:NoDefaultCurrentDirectoryInExePath`(PowerShell)。
+- 更新 MCP server:下載新版 exe 覆蓋 `C:\tools\vivado-mcp\vivado-mcp-server.exe`。
+
+### 3.2 跨 session 共用 Vivado
+
+- 架構:每個 Claude session 各啟一份 `vivado-mcp-server.exe --stdio-bridge`,全部接到同一個常駐 daemon(`127.0.0.1:18090`);Vivado 掛在 daemon 下,不屬於任何 Claude session。
+- 要用 Vivado 前先 `vivado_list_sessions`;有現成 session 時直接用它的 `session_id` 呼叫 `vivado_execute`(不必 `vivado_connect`)。開它的 session 結束後 Vivado 仍存活、可續用。
+- 同一 Vivado 同時收到多個指令會排隊,依序執行。
+- 注意:
+  - 一個 Vivado 只開一個專案:別人在用的 Vivado 上不可 `open_project`/`close_project`。唯讀查詢(`help`、IP 參數)可共用;改專案、跑 run 用自己開的 Vivado。
+  - 同一 session 2 分鐘內重送相同指令會回 `SKIPPED (duplicate)` 與上次結果。改設計後 2 分鐘內重跑同一條 `report_*` 可能拿到舊結果,回傳若標 `SKIPPED (duplicate)` 就不可採用。(`version` 實測;`report_*` 是否同樣適用、如何繞過皆未實測)
+  - Vivado 不隨 session 結束:用完自己開的就 `vivado_stop`。
+  - 前一條指令出錯時佇列可能被清空(工具說明,未實測)。
+  - 未測:daemon 重啟後清單是否保留;使用者手動開的 GUI 需先在 Tcl Console 執行 `webserver -start -port 8088 -key none`,再 `vivado_connect webserver_url=http://localhost:8088`(未實測)。
+- 預設 Tcl 模式;Windows 版沒有截圖(`vivado_display` 僅 Linux)、沒有 `vivado_ssh`/`vivado_lsf`。
+
+### 3.3 查文件順序(依問題類型,版本以專案使用的 Vivado 版本為準)
+
+| 問題類型 | 順序 |
+|---|---|
+| Tcl 指令語法、參數 | vivado-mcp `help <指令>` → 官網該版 UG835 |
+| IP 參數、範圍、預設值、版本號 | vivado-mcp(`report_property [get_ips ...]`)或本機 `<Vivado>\data\ip\xilinx\<ip>_v<x>_<y>`、專案 `.xci` |
+| IP 行為、限制、設計指引 | 先確認 IP 版本 → amd-doc-search 查 PG → 版本號不同時看 PG 修訂紀錄並標明可能差異 |
+| 晶片、硬體(TRM、暫存器、DS、板卡 UG) | amd-doc-search(不加 version)→ 官網 |
+| 流程、方法論(UG949、UG903、UG900、Vitis、PetaLinux UG) | 官網該版 `docs.amd.com/r/<版本>-English/...` → amd-doc-search 最新版當參考並標明 |
+| 已知問題 | amd-doc-search 查 Answer Record,依內文 Version Found/Resolved 判斷 |
+
+- amd-doc-search 收錄範圍(2026-11-18、2026-12-07 實測):
+  - 工具 UG(UG835/UG900/UG949 等):2023.1~2026.1,沒有 2022.2。
+  - PG:每份只收最新版,沒有 version 欄位。最新 PG 對 2022.2 IP:DDR4 PG150 v2.2 同版;IBERT US GTH PG173 v1.4 同版;Zynq US+ PS PG201 v3.5 對 2022.2 的 v3.4(另有 v3.3);Aurora 64B66B PG074 v13.0 對 v12.0。
+  - 晶片手冊(UG1085、UG1087、DS891 等)不分版本。
+  - Answer Record 的 metadata 版本不可靠(例:AR66183 標 2015.4–2016.3,內文更新到 2024.2)。
+  - 不使用 `version` 篩選:篩不掉 PG;篩 2022.2 得到不相關結果。
+  - 查詢內容會送到 AMD 伺服器。
+- 本機 `C:\Xilinx\Vivado\2022.2\doc\eng\man`:純文字、無副檔名,只有 `help` 輸出後段(Description/Arguments/Examples),沒有 Syntax 與參數表;不開 Vivado 時可讀,要完整參數用 `help`。
+- DocNav(`C:\Xilinx\DocNav`)已安裝但沒有下載任何手冊,不能當離線來源。
+- 官網該版頁面用 firecrawl 抓;抓不到(例:PG150 修訂紀錄頁)改用 Claude in Chrome。
+- IBERT UltraScale GTH 的文件是 PG173;PG132 是 7 Series GTX。
